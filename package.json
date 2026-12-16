@@ -1,0 +1,37 @@
+{
+  "name": "caresync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CareSync — Next-Gen Telehealth & Specialist Care Booking Platform",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "seed": "tsx scripts/seed.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "framer-motion": "^12.23.12",
+    "jose": "^6.3.1",
+    "jspdf": "^4.2.1",
+    "lucide-react": "^0.545.0",
+    "mongoose": "^9.13.6",
+    "next": "15.5.31",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "sonner": "^2.0.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "mongodb-memory-server": "^12.0.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.0"
+  }
+}
