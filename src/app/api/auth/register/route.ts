@@ -25,7 +25,10 @@ const schema = z.object({
     .max(2000)
     .optional()
     .default("")
-    .refine((v) => v === "" || /^https?:\/\//i.test(v), "Profile image must be a valid http(s) URL."),
+    .refine(
+      (v) => v === "" || /^https?:\/\//i.test(v) || v.startsWith("/api/uploads/"),
+      "Profile image must be a valid http(s) URL."
+    ),
   // Specialist onboarding details (only used when role = operator)
   department: z.string().trim().max(80).optional(),
   specialty: z.string().trim().max(120).optional(),

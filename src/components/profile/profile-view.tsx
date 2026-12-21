@@ -289,7 +289,7 @@ export function ProfileView() {
                   )}
                 </div>
                 <p className="mt-3 text-[11.5px] leading-relaxed text-muted">
-                  PNG, JPG, WebP or GIF up to 5 MB. Hosted on ImgBB when configured, otherwise stored securely inline.
+                  PNG, JPG, WebP or GIF up to 5 MB. Hosted on ImgBB when configured, otherwise stored securely in CareSync storage.
                 </p>
               </div>
             </Panel>

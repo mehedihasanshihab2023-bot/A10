@@ -25,7 +25,11 @@ const schema = z.object({
     .max(3_000_000, "Image is too large.")
     .optional()
     .refine(
-      (v) => !v || /^https?:\/\//i.test(v) || /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(v),
+      (v) =>
+        !v ||
+        /^https?:\/\//i.test(v) ||
+        v.startsWith("/api/uploads/") ||
+        /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(v),
       "Please provide a valid image URL or upload a photo."
     ),
 });
