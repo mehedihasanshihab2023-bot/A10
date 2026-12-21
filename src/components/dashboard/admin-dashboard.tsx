@@ -13,11 +13,14 @@ import {
   ExternalLink,
   FileSearch,
   LayoutDashboard,
+  Pencil,
+  Plus,
   Search,
   ShieldAlert,
   ShieldCheck,
   Star,
   Stethoscope,
+  Trash2,
   Users,
   Wallet,
 } from "lucide-react";
@@ -54,13 +57,14 @@ import { cn, formatCurrency, formatDate, formatDateTime, formatTime } from "@/li
 import type {
   AdminAnalytics,
   AppointmentDTO,
+  DepartmentDTO,
   DoctorDTO,
   PaymentDTO,
   Role,
   UserDTO,
 } from "@/types";
 
-const TABS = ["overview", "verification", "users", "transactions"] as const;
+const TABS = ["overview", "verification", "users", "departments", "transactions"] as const;
 
 type AdminDoctor = DoctorDTO & { accountActive?: boolean; rejectionReason?: string; licenseDocument?: string };
 type DoctorsResponse = { doctors: AdminDoctor[]; counts: Record<string, number> };
@@ -103,6 +107,10 @@ const ROLE_FILTERS = [
 
 const PAYMENT_FILTERS = ["All", "Paid", "Pending", "Failed", "Cancelled", "Refunded"];
 
+const DEPARTMENT_ICONS = ["Stethoscope", "HeartPulse", "Brain", "Baby", "Sparkles", "Bone"];
+const DEPARTMENT_COLORS = ["teal", "emerald", "sky", "violet", "rose", "amber"];
+const EMPTY_DEPARTMENT = { name: "", tagline: "", description: "", icon: "Stethoscope", color: "teal" };
+
 const ROLE_LABEL: Record<string, string> = { patient: "Patient", operator: "Specialist", admin: "Admin" };
 
 function isPdf(url: string) {
@@ -140,6 +148,15 @@ export function AdminDashboard() {
   const [paySearch, setPaySearch] = useState("");
   const [payQuery, setPayQuery] = useState("");
   const [payLoading, setPayLoading] = useState(true);
+
+  /* departments */
+  const [departments, setDepartments] = useState<DepartmentDTO[]>([]);
+  const [departmentsLoading, setDepartmentsLoading] = useState(true);
+  const [departmentModal, setDepartmentModal] = useState<{ mode: "create" | "edit"; department?: DepartmentDTO } | null>(null);
+  const [departmentForm, setDepartmentForm] = useState(EMPTY_DEPARTMENT);
+  const [departmentSaving, setDepartmentSaving] = useState(false);
+  const [departmentError, setDepartmentError] = useState("");
+  const [deleteDepartment, setDeleteDepartment] = useState<DepartmentDTO | null>(null);
 
   /* shared UI state */
   const [action, setAction] = useState<AdminAction | null>(null);
@@ -203,6 +220,18 @@ export function AdminDashboard() {
     }
   }, [payStatus, payQuery]);
 
+  const loadDepartments = useCallback(async () => {
+    setDepartmentsLoading(true);
+    try {
+      const res = await api<{ departments: DepartmentDTO[] }>("/api/departments");
+      setDepartments(res.departments || []);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not load departments.");
+    } finally {
+      setDepartmentsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadAnalytics();
   }, [loadAnalytics]);
@@ -215,6 +244,9 @@ export function AdminDashboard() {
   useEffect(() => {
     void loadPayments();
   }, [loadPayments]);
+  useEffect(() => {
+    void loadDepartments();
+  }, [loadDepartments]);
 
   /* debounced search */
   useEffect(() => {
@@ -282,12 +314,70 @@ export function AdminDashboard() {
     }
   }
 
+  /* ---------------------------------------------------------- departments */
+
+  function openDepartmentCreate() {
+    setDepartmentForm(EMPTY_DEPARTMENT);
+    setDepartmentError("");
+    setDepartmentModal({ mode: "create" });
+  }
+
+  function openDepartmentEdit(department: DepartmentDTO) {
+    setDepartmentForm({
+      name: department.name,
+      tagline: department.tagline || "",
+      description: department.description || "",
+      icon: department.icon || "Stethoscope",
+      color: department.color || "teal",
+    });
+    setDepartmentError("");
+    setDepartmentModal({ mode: "edit", department });
+  }
+
+  async function saveDepartment() {
+    if (departmentForm.name.trim().length < 2) {
+      setDepartmentError("Enter a department name with at least 2 characters.");
+      return;
+    }
+    const editing = departmentModal?.mode === "edit" ? departmentModal.department : null;
+    setDepartmentSaving(true);
+    setDepartmentError("");
+    try {
+      const res = await api<{ message: string }>(editing ? `/api/departments/${editing._id}` : "/api/departments", {
+        method: editing ? "PATCH" : "POST",
+        body: JSON.stringify({
+          name: departmentForm.name.trim(),
+          tagline: departmentForm.tagline.trim(),
+          description: departmentForm.description.trim(),
+          icon: departmentForm.icon,
+          color: departmentForm.color,
+        }),
+      });
+      toast.success(res.message || "Department saved.");
+      setDepartmentModal(null);
+      await Promise.all([loadDepartments(), loadDoctors(), loadAnalytics(true)]);
+    } catch (err: any) {
+      setDepartmentError(err?.message || "Could not save this department.");
+    } finally {
+      setDepartmentSaving(false);
+    }
+  }
+
+  async function confirmDeleteDepartment() {
+    if (!deleteDepartment) return;
+    const res = await api<{ message: string }>(`/api/departments/${deleteDepartment._id}`, { method: "DELETE" });
+    toast.success(res.message || "Department removed.");
+    setDeleteDepartment(null);
+    await Promise.all([loadDepartments(), loadAnalytics(true)]);
+  }
+
   const pendingCount = doctorCounts.pending ?? analytics?.pendingVerifications ?? 0;
 
   const tabs: DashTab[] = [
     { id: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: "verification", label: "Specialist Verification", icon: <BadgeCheck className="h-4 w-4" />, count: pendingCount },
     { id: "users", label: "Users & Roles", icon: <Users className="h-4 w-4" /> },
+    { id: "departments", label: "Departments", icon: <Building2 className="h-4 w-4" /> },
     { id: "transactions", label: "Transactions", icon: <CreditCard className="h-4 w-4" /> },
   ];
 
@@ -1022,6 +1112,94 @@ export function AdminDashboard() {
         </div>
       )}
 
+      {/* -------------------------------------------------------- departments */}
+      {tab === "departments" && (
+        <div className="space-y-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-fg">Departments &amp; specialties</h2>
+              <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">
+                Departments power the public showcase, specialist search filters and AI triage suggestions. Renaming a
+                department moves every assigned specialist profile with it.
+              </p>
+            </div>
+            <Button onClick={openDepartmentCreate} className="shrink-0">
+              <Plus className="h-4 w-4" /> Add department
+            </Button>
+          </div>
+
+          {departmentsLoading && departments.length === 0 ? (
+            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <SkeletonCard key={i} className="min-h-[220px]" />
+              ))}
+            </div>
+          ) : departments.length === 0 ? (
+            <EmptyState
+              icon={<Building2 className="h-5 w-5" />}
+              title="No departments yet"
+              description="Create your first department so specialists can select it during registration."
+              action={
+                <Button onClick={openDepartmentCreate}>
+                  <Plus className="h-4 w-4" /> Add department
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {departments.map((dept) => (
+                <article key={dept._id} className="card flex h-full flex-col p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary-soft text-primary-strong dark:text-primary">
+                        <Building2 className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-[15px] font-bold text-fg">{dept.name}</h3>
+                        <p className="truncate text-[12px] text-muted">{dept.tagline || "No tagline yet"}</p>
+                      </div>
+                    </div>
+                    <Badge>{dept.doctorCount ?? 0} specialists</Badge>
+                  </div>
+
+                  <p className="mt-3 line-clamp-3 text-[12.5px] leading-relaxed text-muted">
+                    {dept.description || "No description yet. Add one so patients understand what this department treats."}
+                  </p>
+
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+                    <div className="text-[12px] text-muted">
+                      {typeof dept.fromFee === "number" ? (
+                        <>From <strong className="font-bold text-fg">{formatCurrency(dept.fromFee)}</strong></>
+                      ) : (
+                        "No specialist fees yet"
+                      )}
+                      {typeof dept.avgRating === "number" && (
+                        <span className="ml-2 inline-flex items-center gap-1">
+                          <Star className="h-3 w-3 text-amber-500" /> {dept.avgRating}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => openDepartmentEdit(dept)}>
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-rose-600 hover:bg-rose-500/10 dark:text-rose-300"
+                        onClick={() => setDeleteDepartment(dept)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </Button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* -------------------------------------------------------- transactions */}
       {tab === "transactions" && (
         <div className="space-y-5">
@@ -1201,6 +1379,101 @@ export function AdminDashboard() {
             )}
           </Panel>
         </div>
+      )}
+
+      {/* -------------------------------------------------- department modal */}
+      <Modal
+        open={Boolean(departmentModal)}
+        onClose={() => {
+          if (!departmentSaving) setDepartmentModal(null);
+        }}
+        title={departmentModal?.mode === "edit" ? "Edit department" : "Add a department"}
+        description="Departments appear on the homepage, in specialist filters and as registration options."
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" onClick={() => setDepartmentModal(null)} disabled={departmentSaving}>
+              Cancel
+            </Button>
+            <Button onClick={saveDepartment} loading={departmentSaving}>
+              {departmentModal?.mode === "edit" ? "Save changes" : "Create department"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {departmentError && <ErrorNote message={departmentError} />}
+          <Field label="Department name" required>
+            <Input
+              value={departmentForm.name}
+              onChange={(e) => setDepartmentForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="e.g. Endocrinology"
+              autoFocus
+              maxLength={60}
+            />
+          </Field>
+          <Field label="Tagline" hint="Shown under the department name">
+            <Input
+              value={departmentForm.tagline}
+              onChange={(e) => setDepartmentForm((f) => ({ ...f, tagline: e.target.value }))}
+              placeholder="e.g. Hormones, diabetes and thyroid care"
+              maxLength={120}
+            />
+          </Field>
+          <Field label="Description" hint={`${departmentForm.description.length}/600`}>
+            <Textarea
+              value={departmentForm.description}
+              onChange={(e) => setDepartmentForm((f) => ({ ...f, description: e.target.value }))}
+              placeholder="What conditions this department treats and when patients should choose it."
+              maxLength={600}
+              className="min-h-[96px]"
+            />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Icon">
+              <Select
+                value={departmentForm.icon}
+                onChange={(e) => setDepartmentForm((f) => ({ ...f, icon: e.target.value }))}
+              >
+                {DEPARTMENT_ICONS.map((icon) => (
+                  <option key={icon} value={icon}>{icon}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Accent colour">
+              <Select
+                value={departmentForm.color}
+                onChange={(e) => setDepartmentForm((f) => ({ ...f, color: e.target.value }))}
+              >
+                {DEPARTMENT_COLORS.map((color) => (
+                  <option key={color} value={color}>{color}</option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        </div>
+      </Modal>
+
+      {deleteDepartment && (
+        <ActionModal
+          open
+          onClose={() => setDeleteDepartment(null)}
+          title={`Delete ${deleteDepartment.name}?`}
+          description={
+            deleteDepartment.doctorCount
+              ? `${deleteDepartment.doctorCount} specialist${deleteDepartment.doctorCount === 1 ? " is" : "s are"} assigned to this department.`
+              : "This department has no assigned specialists."
+          }
+          confirmLabel="Delete department"
+          hideReason
+          onConfirm={confirmDeleteDepartment}
+        >
+          <p className="text-[13px] leading-relaxed text-muted">
+            Deleting a department removes it from the homepage showcase, specialist filters and registration options.
+            {deleteDepartment.doctorCount
+              ? " Move its specialists to another department first — CareSync will block the deletion while any are assigned."
+              : " This action cannot be undone."}
+          </p>
+        </ActionModal>
       )}
 
       {/* --------------------------------------------------- licence preview */}
