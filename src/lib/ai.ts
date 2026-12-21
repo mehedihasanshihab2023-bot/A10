@@ -142,6 +142,116 @@ export function buildSystemPrompt(input: {
   ].join("\n");
 }
 
+/** Provider selected by AI_PROVIDER (or auto-detected from configured keys). */
+export type AiProviderName = "gemini" | "openai" | "local";
+export type AiSource = "gemini" | "openai" | "caresync-triage";
+
+export function resolveAiProvider(): AiProviderName {
+  const requested = (process.env.AI_PROVIDER || "auto").trim().toLowerCase();
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasOpenAI = Boolean(process.env.OPENAI_API_KEY?.trim());
+
+  if (requested === "gemini") return hasGemini ? "gemini" : "local";
+  if (requested === "openai" || requested === "openai-compatible" || requested === "compatible") {
+    return hasOpenAI ? "openai" : "local";
+  }
+  if (["local", "none", "off", "disabled"].includes(requested)) return "local";
+
+  // auto: prefer Gemini, then any OpenAI-compatible endpoint, then local triage.
+  if (hasGemini) return "gemini";
+  if (hasOpenAI) return "openai";
+  return "local";
+}
+
+export async function askOpenAICompatible(
+  apiKey: string,
+  systemPrompt: string,
+  messages: ChatTurn[]
+): Promise<string | null> {
+  const base = (process.env.API_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const endpoint = /\/chat\/completions$/i.test(base) ? base : `${base}/chat/completions`;
+  const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
+  const chat = [
+    { role: "system", content: systemPrompt },
+    ...messages.slice(-10).map((m) => ({ role: m.role, content: m.content.slice(0, 3000) })),
+  ];
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: chat,
+        temperature: 0.4,
+        max_tokens: 700,
+      }),
+      signal: AbortSignal.timeout(20000),
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      console.error("[caresync:openai]", res.status, (await res.text()).slice(0, 300));
+      return null;
+    }
+    const data: any = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    const text = Array.isArray(content)
+      ? content.map((part: any) => part?.text || "").join("")
+      : typeof content === "string"
+        ? content
+        : "";
+    return text.trim() || null;
+  } catch (error: any) {
+    console.error("[caresync:openai]", error?.message || error);
+    return null;
+  }
+}
+
+/**
+ * Calls the configured AI provider. Returns null when no provider is configured or
+ * every configured provider fails, so the caller can fall back to the local triage reply.
+ */
+export async function askAI(
+  systemPrompt: string,
+  messages: ChatTurn[]
+): Promise<{ text: string; source: "gemini" | "openai"; model: string } | null> {
+  const provider = resolveAiProvider();
+  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const openaiKey = process.env.OPENAI_API_KEY?.trim() || "";
+
+  const order: Array<"gemini" | "openai"> = [];
+  if (provider === "gemini") order.push("gemini");
+  else if (provider === "openai") order.push("openai");
+  else if (provider === "local") {
+    // AI_PROVIDER=local explicitly disables external providers.
+  } else {
+    if (geminiKey) order.push("gemini");
+    if (openaiKey) order.push("openai");
+  }
+
+  for (const name of order) {
+    const text =
+      name === "gemini"
+        ? await askGemini(geminiKey, systemPrompt, messages)
+        : await askOpenAICompatible(openaiKey, systemPrompt, messages);
+    if (text) {
+      return {
+        text,
+        source: name,
+        model:
+          name === "gemini"
+            ? process.env.GEMINI_MODEL?.trim() || "gemini-2.0-flash"
+            : process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+      };
+    }
+  }
+  return null;
+}
+
 export async function askGemini(apiKey: string, systemPrompt: string, messages: ChatTurn[]): Promise<string | null> {
   const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
   const contents = messages.slice(-10).map((m) => ({

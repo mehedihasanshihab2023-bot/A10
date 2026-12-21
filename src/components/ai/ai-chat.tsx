@@ -54,7 +54,7 @@ type AiResponse = {
   emergency: boolean;
   matchedKeywords: string[];
   doctors: AiDoctor[];
-  source: "gemini" | "caresync-triage";
+  source: "gemini" | "openai" | "caresync-triage";
 };
 
 const GREETING: UiMessage = {
@@ -134,7 +134,7 @@ export function AiChat() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const latestInsight = [...messages].reverse().find((m) => m.role === "assistant" && m.doctors);
-  const usedGemini = messages.some((m) => m.source === "gemini");
+  const liveSource = messages.find((m) => m.source === "gemini" || m.source === "openai")?.source;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -213,7 +213,12 @@ export function AiChat() {
           </p>
         </div>
         <Badge className="shrink-0">
-          <ShieldCheck className="h-3.5 w-3.5" /> {usedGemini ? "Powered by Google Gemini" : "CareSync Triage Engine"}
+          <ShieldCheck className="h-3.5 w-3.5" />{" "}
+          {liveSource === "gemini"
+            ? "Powered by Google Gemini"
+            : liveSource === "openai"
+              ? "Powered by an OpenAI-compatible model"
+              : "CareSync Triage Engine"}
         </Badge>
       </div>
 
@@ -292,7 +297,11 @@ export function AiChat() {
                       )}
                       {message.role === "assistant" && message.source && (
                         <p className="mt-2.5 text-[10.5px] font-medium uppercase tracking-wider text-muted">
-                          {message.source === "gemini" ? "Generated with Gemini · reviewed against CareSync triage" : "CareSync clinical triage engine"}
+                          {message.source === "gemini"
+                            ? "Generated with Gemini · reviewed against CareSync triage"
+                            : message.source === "openai"
+                              ? "Generated with AI · reviewed against CareSync triage"
+                              : "CareSync clinical triage engine"}
                         </p>
                       )}
                     </>

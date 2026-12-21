@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDB } from "@/lib/db";
 import { ok, readJson, route, ApiError } from "@/lib/api";
-import { askGemini, buildLocalReply, buildSystemPrompt, triage } from "@/lib/ai";
+import { askAI, buildLocalReply, buildSystemPrompt, triage } from "@/lib/ai";
 import { attachNextAvailable } from "@/lib/doctors";
 import { DoctorProfile } from "@/models/DoctorProfile";
 
@@ -19,7 +19,7 @@ const schema = z.object({
     .max(24, "This conversation is getting long. Please start a new chat."),
 });
 
-/** POST /api/ai/chat — CareSync AI Health Assistant (Gemini when configured, local triage otherwise). */
+/** POST /api/ai/chat — CareSync AI Health Assistant (Gemini / OpenAI-compatible when configured, local triage otherwise). */
 export const POST = route(async (req) => {
   const { messages } = schema.parse(await readJson(req));
 
@@ -78,12 +78,12 @@ export const POST = route(async (req) => {
   };
 
   let reply: string | null = null;
-  let source: "gemini" | "caresync-triage" = "caresync-triage";
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  let source: "gemini" | "openai" | "caresync-triage" = "caresync-triage";
 
-  if (apiKey) {
-    reply = await askGemini(apiKey, buildSystemPrompt(guideInput), messages);
-    if (reply) source = "gemini";
+  const ai = await askAI(buildSystemPrompt(guideInput), messages);
+  if (ai) {
+    reply = ai.text;
+    source = ai.source;
   }
   if (!reply) reply = buildLocalReply(guideInput);
 
