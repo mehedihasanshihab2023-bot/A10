@@ -8,7 +8,7 @@ Built as a single **Next.js 15 (App Router) + TypeScript + Tailwind CSS v4** app
 |---|---|
 | **Project** | CareSync |
 | **Live URL** | _Add your deployment URL here after deploying (e.g. Vercel + MongoDB Atlas)_ |
-| **Stack** | Next.js 15.5, React 19, TypeScript, Tailwind CSS v4, MongoDB + Mongoose, Jose JWT, SSLCommerz, Gemini (optional), ImgBB (optional), Recharts, jsPDF |
+| **Stack** | Next.js 15.5, React 19, TypeScript, Tailwind CSS v4, MongoDB + Mongoose, Jose JWT, SSLCommerz, Gemini / OpenAI-compatible AI (optional), ImgBB (optional), Recharts, jsPDF |
 | **Demo password** | All seeded accounts follow the password policy (6+ chars, upper + lower case) |
 
 ---
@@ -32,7 +32,7 @@ You can also register a new account from `/register` as a **Patient** or **Docto
 ### Prerequisites
 - Node.js 20+ (tested on Node 26) and npm
 - (Optional) A MongoDB connection string — MongoDB Atlas or a local `mongod`
-- (Optional) SSLCommerz sandbox credentials, Google OAuth, Gemini API key, ImgBB API key
+- (Optional) SSLCommerz sandbox credentials, Google OAuth, a Gemini or OpenAI-compatible AI key, ImgBB API key
 
 ### 1. Install dependencies
 ```bash
@@ -60,9 +60,12 @@ Open `.env.local` and set at least `JWT_SECRET` to a long random string. Everyth
 | `MONGOMS_VERSION` | No | Version of the MongoDB binary used by the in-memory dev DB (default `7.0.24`). |
 | `MONGOMS_SYSTEM_BINARY` | No | Path to an existing `mongod` executable to skip any download (keep `MONGOMS_VERSION` equal to its version, e.g. `7.0.24` or `4.4.29`). |
 | `SSLCZ_STORE_ID` / `SSLCZ_STORE_PASSWORD` / `SSLCZ_IS_LIVE` | No | Real SSLCommerz sandbox/live payments. Without these, CareSync Sandbox is used. |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | No | Enables live Gemini responses in the AI Health Assistant; otherwise a deterministic medical triage engine is used. |
+| `AI_PROVIDER` | No | `auto` (default), `gemini`, `openai` or `local`. `auto` uses Gemini when `GEMINI_API_KEY` is set, then any OpenAI-compatible provider when `OPENAI_API_KEY` is set, then the built-in triage engine. |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | No | Google Gemini key and model (default `gemini-2.0-flash`) for live AI Health Assistant replies. |
+| `API_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL` | No | Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, Ollama, LM Studio). Defaults to `https://api.openai.com/v1` and `gpt-4o-mini`. |
+| `AI_*` (none set) | No | With no AI keys the assistant still answers using the deterministic CareSync triage engine. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | Enables “Continue with Google”. Authorized redirect URI: `{NEXT_PUBLIC_APP_URL}/api/auth/google/callback`. |
-| `IMGBB_API_KEY` | No | Uploads profile photos to ImgBB. Without it, images are stored inline as optimized data URLs. |
+| `IMGBB_API_KEY` | No | Uploads images to ImgBB. Without it — or if ImgBB is unreachable/forbids the upload — images are stored in MongoDB and served at `/api/uploads/[id]`, so uploads always work. |
 
 > **Never commit `.env.local`.** It is already ignored by `.gitignore`; only `.env.example` is tracked.
 
@@ -104,7 +107,7 @@ Other scripts: `npm run seed`, `npm run typecheck`.
 - Pay online through **SSLCommerz** or the built-in **CareSync Sandbox** checkout (success / failure / cancel simulations), with result pages at `/payment/success`, `/payment/fail`, `/payment/cancel`.
 - **Patient dashboard** (`/dashboard/patient`): overview stats, appointment list with status badges, filters and actions (pay now, cancel pending, view details, write a review), payment history with downloadable **PDF receipts**, and a saved-specialists wishlist.
 - Cancel unpaid/pending appointments, review completed consultations, download **PDF prescriptions**.
-- **Profile settings** (`/profile`): avatar upload (ImgBB or inline), name, phone, address, password change.
+- **Profile settings** (`/profile`): avatar upload (ImgBB when available, otherwise MongoDB-backed `/api/uploads/[id]` storage), name, phone, address, password change.
 - Wishlist toggle on specialist cards/profiles.
 
 ### Doctor / Clinic Operator
@@ -118,6 +121,7 @@ Other scripts: `npm run seed`, `npm run typecheck`.
 - **Doctor verification**: review pending licence documents in a preview modal, approve or reject with a reason, toggle the “verified” badge, and suspend / reactivate specialists.
 - **User management**: search, paginate, change roles (including promoting a patient to doctor, which creates a pending clinic profile), suspend / reactivate accounts — with guards preventing self-demotion or self-suspension.
 - **Global analytics**: platform revenue, appointments, patients, doctors, monthly revenue & volume chart, specialty distribution, status breakdown.
+- **Departments & categories**: create, rename, describe, recolour or delete platform departments; renaming cascades to every assigned specialist profile, and deletion is blocked while specialists are still assigned.
 - **Transaction audit**: every payment with booking reference, transaction ID, gateway, status, patient, doctor and downloadable receipts.
 - Dashboard at `/dashboard/admin`.
 
@@ -163,9 +167,9 @@ src/
     payment/checkout/[paymentId], success, fail, cancel
     api/
       auth/ (register, login, logout, me, profile, google, google/callback)
-      doctors/, departments/, slots/, slots/[id]/
+      doctors/, departments/, departments/[id]/, slots/, slots/[id]/
       appointments/, appointments/[id]/
-      payments/, payments/init/, payments/sandbox/, payments/callback/[outcome]/, payments/[id]/
+      payments/, payments/init/, payments/sandbox/, payments/callback/[outcome]/, payments/ipn/, payments/[id]/
       operator/profile/, analytics/operator/, analytics/admin/
       admin/doctors/, admin/doctors/[id]/, admin/users/, admin/users/[id]/
       wishlist/, upload/, contact/, ai/chat/
@@ -178,7 +182,8 @@ src/
     booking.ts, slots.ts      Slot collision rules, hold expiry, cancellation
     analytics.ts              Aggregation pipelines
     sslcommerz.ts             SSLCommerz init/validate + sandbox fallback
-    ai.ts                     Triage engine + optional Gemini
+    payments.ts               SSLCommerz callback/IPN lookup, verification & confirmation helpers
+    ai.ts                     Triage engine + Gemini / OpenAI-compatible providers
     invoice.ts                jsPDF invoice & prescription generators
   models/                     User, DoctorProfile, Department, Slot, Appointment,
                               Payment, Review, ContactMessage, Wishlist
@@ -187,6 +192,81 @@ src/
 scripts/seed.ts               Seed CLI
 public/documents/             Sample licence documents for seeded doctors
 ```
+
+---
+
+## Enabling real SSLCommerz (sandbox)
+
+Payments use the built-in **CareSync Sandbox** checkout until SSLCommerz credentials are present.
+
+1. Register / log in at `https://developer.sslcommerz.com` (or the sandbox merchant panel) and copy the **sandbox Store ID** and **Store Password**.
+2. Add them to `.env.local` (or your host's environment variables):
+
+   ```env
+   NEXT_PUBLIC_APP_URL="http://localhost:3000"
+   SSLCZ_STORE_ID="your-sandbox-store-id"
+   SSLCZ_STORE_PASSWORD="your-sandbox-store-password"
+   SSLCZ_IS_LIVE="false"
+   ```
+
+   For live payments use live credentials and set `SSLCZ_IS_LIVE="true"`.
+3. Restart the app (`npm run dev`, or `npm run build && npm start`).
+
+How the flow works:
+
+- `POST /api/payments/init` creates a fresh hosted-checkout session on every call. Each attempt gets a new unique `tran_id` (saved on the payment as `tranId` / `tranIds`), and the payload includes the complete customer, shipping and product fields SSLCommerz expects.
+- SSLCommerz redirects the browser back to `/api/payments/callback/success|fail|cancel`. The handler never trusts the browser payload: it re-validates `val_id` with SSLCommerz's Order Validation API, checks `tran_id`, amount and currency, then confirms the appointment.
+- `/api/payments/ipn` is the server-to-server IPN listener (always answers `200`) and performs the same idempotent update if the patient never returns to the browser.
+- If payment arrives after the 20-minute hold expired or the booking was cancelled, the payment is recorded as `Refunded` instead of confirming a dead slot.
+- The checkout page's **Continue to SSLCommerz** button always requests a fresh session, because old `GatewayPageURL`s expire and reusing them causes SSLCommerz to show its generic `500 SERVER ERROR` page.
+- For local testing the browser redirect back to `http://localhost:3000` works; IPN needs a public HTTPS URL (`NEXT_PUBLIC_APP_URL` set to your deployed domain or a tunnel).
+
+---
+
+## AI provider setup
+
+The AI Health Assistant (`/ai-assistant`, `POST /api/ai/chat`) supports **Google Gemini**, **any OpenAI-compatible API**, and a **built-in deterministic triage engine** that always runs. The mode is chosen with `AI_PROVIDER`:
+
+| `AI_PROVIDER` | Behaviour |
+|---|---|
+| `auto` (default) | Try Gemini if `GEMINI_API_KEY` is set; else try the OpenAI-compatible endpoint if `OPENAI_API_KEY` is set; else use the local triage engine. Also falls back to triage if a provider call fails. |
+| `gemini` | Use Gemini only (falls back to triage when the key is missing or the call fails). |
+| `openai` | Use the OpenAI-compatible endpoint only (falls back to triage on failure). |
+| `local` | Never call an external AI provider; always use the CareSync triage engine. |
+
+Every reply carries a `source` value (`gemini`, `openai`, or `caresync-triage`); the chat header shows which engine produced the conversation. The assistant always combines the model reply with CareSync's own triage match (department + verified specialists + emergency red-flag checks) — the model never diagnoses.
+
+### Google Gemini
+
+```env
+AI_PROVIDER="auto"          # or "gemini"
+GEMINI_API_KEY="your-google-ai-studio-key"
+GEMINI_MODEL="gemini-2.0-flash"
+```
+
+Get a key at `https://aistudio.google.com/apikey`.
+
+### OpenAI-compatible providers
+
+Set `OPENAI_API_KEY` and point `API_BASE_URL` at the provider. `OPENAI_MODEL` is the model name that provider expects.
+
+```env
+AI_PROVIDER="openai"        # or "auto"
+API_BASE_URL="https://api.openai.com/v1"
+OPENAI_API_KEY="sk-..."
+OPENAI_MODEL="gpt-4o-mini"
+```
+
+| Provider | `API_BASE_URL` | Example `OPENAI_MODEL` |
+|---|---|---|
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` |
+| Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| Together AI | `https://api.together.xyz/v1` | `meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo` |
+| Ollama (local) | `http://localhost:11434/v1` | `llama3.2` |
+| LM Studio (local) | `http://localhost:1234/v1` | the loaded model id |
+
+> **No AI key?** Nothing breaks. Leave `GEMINI_API_KEY` / `OPENAI_API_KEY` empty (or set `AI_PROVIDER="local"`) and the assistant answers with the deterministic CareSync triage engine.
 
 ---
 
