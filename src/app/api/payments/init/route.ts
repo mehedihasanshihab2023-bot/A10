@@ -2,6 +2,7 @@ import { z } from "zod";
 import { connectDB } from "@/lib/db";
 import { requireSession, ok, readJson, route, ApiError } from "@/lib/api";
 import { releaseExpiredHolds, HOLD_MINUTES } from "@/lib/booking";
+import { generateUniqueTranId } from "@/lib/payments";
 import { initSslczPayment, sslczEnabled } from "@/lib/sslcommerz";
 import { Appointment } from "@/models/Appointment";
 import { Payment } from "@/models/Payment";
@@ -11,7 +12,11 @@ export const dynamic = "force-dynamic";
 
 const schema = z.object({ appointmentId: z.string().min(1, "Appointment is required.") });
 
-/** POST /api/payments/init — starts checkout for a pending appointment. */
+/**
+ * POST /api/payments/init - starts (or restarts) checkout for a pending appointment.
+ * In SSLCommerz mode every call creates a brand-new gateway session with a fresh
+ * unique tran_id so stale/expired sessions are never reused.
+ */
 export const POST = route(async (req) => {
   const session = await requireSession(["patient"]);
   const { appointmentId } = schema.parse(await readJson(req));
@@ -47,14 +52,23 @@ export const POST = route(async (req) => {
 
   if (sslczEnabled()) {
     const customer = await User.findById(session.id).lean<any>();
+
+    let tranId: string;
+    try {
+      tranId = await generateUniqueTranId(payment.bookingRef);
+    } catch {
+      throw new ApiError(500, "Could not start checkout right now. Please try again.");
+    }
+
     try {
       const data = await initSslczPayment({
         amount: payment.amount,
-        currency: payment.currency,
-        tranId: payment.bookingRef,
+        currency: payment.currency || "BDT",
+        tranId,
         successUrl: `${appUrl}/api/payments/callback/success`,
         failUrl: `${appUrl}/api/payments/callback/fail`,
         cancelUrl: `${appUrl}/api/payments/callback/cancel`,
+        ipnUrl: `${appUrl}/api/payments/ipn`,
         customer: {
           name: customer?.name || session.name,
           email: customer?.email || session.email,
@@ -62,21 +76,41 @@ export const POST = route(async (req) => {
           address: customer?.address,
           city: customer?.city,
         },
-        productName: `Consultation - ${appointment.doctorName}`,
+        productName: `Consultation - ${appointment.doctorName}`.slice(0, 250),
         productCategory: appointment.department || "Consultation",
+        valueA: payment.bookingRef,
+        valueB: String(payment._id),
       });
 
-      payment.gateway = "sslcommerz";
-      payment.gatewayPageUrl = data.GatewayPageURL;
-      payment.gatewayPayload = { sessionkey: data.sessionkey || "" };
-      await payment.save();
+      const updated = await Payment.findOneAndUpdate(
+        { _id: payment._id },
+        {
+          $set: {
+            gateway: "sslcommerz",
+            tranId,
+            gatewayPageUrl: data.GatewayPageURL,
+            gatewayPayload: {
+              sessionkey: data.sessionkey || "",
+              requestedAt: new Date().toISOString(),
+            },
+          },
+          $push: { tranIds: tranId },
+        },
+        { returnDocument: "after" }
+      );
 
-      return ok({ gatewayUrl: data.GatewayPageURL, gateway: "sslcommerz" });
+      return ok({
+        gatewayUrl: data.GatewayPageURL,
+        gateway: "sslcommerz",
+        tranId,
+        paymentId: String(updated?._id || payment._id),
+      });
     } catch (error: any) {
+      // Keep the payment Pending so the patient can retry with a fresh session.
       console.error("[caresync:sslcommerz-init]", error?.message);
       throw new ApiError(
         502,
-        "SSLCommerz sandbox is not reachable right now. Please try again in a moment."
+        error?.message || "SSLCommerz could not create a payment session. Please try again in a moment."
       );
     }
   }
@@ -84,6 +118,7 @@ export const POST = route(async (req) => {
   // Built-in sandbox checkout when no SSLCommerz credentials are configured.
   payment.gateway = "sandbox";
   payment.gatewayPageUrl = `/payment/checkout/${payment._id}`;
+  payment.gatewayPayload = { mode: "sandbox", requestedAt: new Date().toISOString() };
   await payment.save();
 
   return ok({ gatewayUrl: `/payment/checkout/${payment._id}`, gateway: "sandbox" });

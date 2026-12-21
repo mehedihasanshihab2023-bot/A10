@@ -138,6 +138,8 @@ export interface PaymentDTO {
   gateway: "sandbox" | "sslcommerz" | "stripe";
   transactionId: string;
   bookingRef: string;
+  tranId?: string;
+  valId?: string;
   gatewayPageUrl?: string;
   bankName?: string;
   cardType?: string;

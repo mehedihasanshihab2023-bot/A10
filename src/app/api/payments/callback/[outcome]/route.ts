@@ -1,139 +1,54 @@
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
-import { sslczEnabled, validateSslczPayment } from "@/lib/sslcommerz";
-import { Appointment } from "@/models/Appointment";
-import { Payment } from "@/models/Payment";
-import { Slot } from "@/models/Slot";
+import { failSslczPayment, finalizeSslczPayment, readGatewayParams } from "@/lib/payments";
 
 export const dynamic = "force-dynamic";
 
 /**
- * SSLCommerz redirects the customer's browser here (POST form data) after payment.
- * Handles /api/payments/callback/success | fail | cancel and then forwards the
- * patient to the matching CareSync result page.
+ * SSLCommerz redirects the customer's browser here (POST form data, GET also
+ * accepted) after payment: /api/payments/callback/success | fail | cancel.
+ * Confirms/updates the payment and forwards the patient to the matching page.
  */
 async function handle(req: Request, ctx: any) {
   const { outcome } = await ctx.params;
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin).replace(/\/$/, "");
+  const params = await readGatewayParams(req);
+  const ref = params.tran_id || params.bookingRef || "";
 
-  let params: Record<string, string> = {};
-  try {
-    if (req.method === "POST") {
-      const contentType = req.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        params = await req.json();
-      } else {
-        const form = await req.formData();
-        form.forEach((value, key) => {
-          params[key] = String(value);
-        });
-      }
-    } else {
-      const url = new URL(req.url);
-      url.searchParams.forEach((value, key) => {
-        params[key] = value;
-      });
-    }
-  } catch {
-    params = {};
-  }
-
-  const tranId = params.tran_id || params.bookingRef || "";
   await connectDB();
 
-  const payment = tranId ? await Payment.findOne({ bookingRef: tranId }) : null;
-  if (!payment) {
-    return NextResponse.redirect(`${appUrl}/payment/fail?reason=unknown_reference`, 303);
-  }
-
-  const appointment = await Appointment.findById(payment.appointment);
-  const finish = (page: "success" | "fail" | "cancel") =>
-    NextResponse.redirect(
-      `${appUrl}/payment/${page}?appointment=${payment.appointment}&ref=${payment.bookingRef}`,
-      303
-    );
+  const finish = (payment: any, page: "success" | "fail" | "cancel", extra = "") => {
+    const parts: string[] = [];
+    if (payment?.appointment) parts.push(`appointment=${payment.appointment}`);
+    const finalRef = payment?.bookingRef || ref;
+    if (finalRef) parts.push(`ref=${encodeURIComponent(finalRef)}`);
+    if (extra) parts.push(extra);
+    const query = parts.join("&");
+    return NextResponse.redirect(`${appUrl}/payment/${page}${query ? `?${query}` : ""}`, 303);
+  };
 
   if (outcome === "success") {
-    if (payment.status === "Paid") return finish("success");
-
-    // Verify the transaction with SSLCommerz before confirming the appointment.
-    const validation = params.val_id && sslczEnabled() ? await validateSslczPayment(params.val_id) : null;
-    if (!validation) {
-      if (payment.status === "Pending") {
-        payment.status = "Failed";
-        await payment.save();
-        if (appointment && appointment.status === "Pending") {
-          await Appointment.updateOne(
-            { _id: appointment._id },
-            {
-              $set: {
-                status: "Cancelled",
-                paymentStatus: "Failed",
-                cancellationReason: "Payment could not be validated with SSLCommerz.",
-              },
-              $unset: { activeKey: "" },
-            }
-          );
-          await Slot.updateOne(
-            { _id: appointment.slot, appointment: appointment._id },
-            { $set: { isBooked: false }, $unset: { appointment: "" } }
-          );
-        }
-      }
-      return finish("fail");
+    const result = await finalizeSslczPayment(ref, params);
+    if (result.outcome === "missing") return finish(null, "fail", "reason=unknown_reference");
+    if (result.outcome === "success" || result.outcome === "duplicate") return finish(result.payment, "success");
+    if (result.outcome === "expired" || result.outcome === "refunded") {
+      return finish(result.payment, "fail", `reason=${result.reason || "booking_expired"}`);
     }
+    return finish(result.payment, "fail", `reason=${result.reason || "payment_failed"}`);
+  }
 
-    payment.status = "Paid";
-    payment.transactionId = String(validation.bank_tran_id || validation.val_id || params.val_id || params.bank_tran_id || "");
-    payment.paidAt = new Date();
-    payment.bankName = String(validation.bank_tran_id ? validation.bank_tran_id.split("_")[0] : params.card_issuer || "SSLCommerz");
-    payment.cardType = String(validation.card_type || params.card_type || "SSLCommerz");
-    payment.gatewayPayload = validation;
-    await payment.save();
-
-    if (appointment && appointment.status === "Pending") {
-      await Appointment.updateOne(
-        { _id: appointment._id },
-        {
-          $set: {
-            status: "Confirmed",
-            paymentStatus: "Paid",
-            transactionId: payment.transactionId,
-            paymentGateway: "sslcommerz",
-          },
-        }
-      );
+  if (outcome === "fail" || outcome === "cancel") {
+    const result = await failSslczPayment(ref, params, outcome);
+    if (result.outcome === "missing") return finish(null, "fail", "reason=unknown_reference");
+    if (result.outcome === "success") return finish(result.payment, "success");
+    if (result.outcome === "duplicate") return finish(result.payment, "success");
+    if (result.outcome === "refunded" || result.outcome === "expired") {
+      return finish(result.payment, "fail", "reason=booking_expired");
     }
-    return finish("success");
+    return finish(result.payment, outcome === "cancel" ? "cancel" : "fail");
   }
 
-  // Failed or cancelled payment at SSLCommerz.
-  if (payment.status === "Pending") {
-    payment.status = outcome === "cancel" ? "Cancelled" : "Failed";
-    payment.gatewayPayload = params;
-    await payment.save();
-  }
-  if (appointment && appointment.status === "Pending") {
-    await Appointment.updateOne(
-      { _id: appointment._id },
-      {
-        $set: {
-          status: "Cancelled",
-          paymentStatus: outcome === "cancel" ? "Cancelled" : "Failed",
-          cancellationReason:
-            outcome === "cancel"
-              ? "Payment was cancelled at SSLCommerz. The slot has been released."
-              : "Payment failed at SSLCommerz. The slot has been released.",
-        },
-        $unset: { activeKey: "" },
-      }
-    );
-    await Slot.updateOne(
-      { _id: appointment.slot, appointment: appointment._id },
-      { $set: { isBooked: false }, $unset: { appointment: "" } }
-    );
-  }
-  return finish(outcome === "cancel" ? "cancel" : "fail");
+  return NextResponse.redirect(`${appUrl}/payment/fail?reason=unknown_outcome`, 303);
 }
 
 export const POST = handle;

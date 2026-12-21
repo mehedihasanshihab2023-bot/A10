@@ -51,6 +51,7 @@ export function CheckoutView({ paymentId }: { paymentId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [processing, setProcessing] = useState<"success" | "fail" | "cancel" | null>(null);
+  const [continuing, setContinuing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(
@@ -89,6 +90,27 @@ export function CheckoutView({ paymentId }: { paymentId: string }) {
 
   const remaining = expiresAt ? Math.max(0, Math.floor((expiresAt - now) / 1000)) : 0;
   const expired = Boolean(isPending && expiresAt && remaining <= 0);
+
+  async function continueToSslcommerz() {
+    const appointmentId = data?.appointment?._id;
+    if (continuing || !appointmentId) return;
+    setContinuing(true);
+    try {
+      // Always request a fresh session: old GatewayPageURLs expire quickly and
+      // reusing a stale session makes SSLCommerz show a 500 error page.
+      const res = await api<{ gatewayUrl?: string; redirectUrl?: string; alreadyPaid?: boolean }>("/api/payments/init", {
+        method: "POST",
+        body: JSON.stringify({ appointmentId }),
+      });
+      const target = res.gatewayUrl || res.redirectUrl;
+      if (!target) throw new Error("Checkout could not be started. Please try again.");
+      window.location.href = target;
+    } catch (err: any) {
+      toast.error(err?.message || "Could not start SSLCommerz checkout. Please try again.");
+      setContinuing(false);
+      await load(true);
+    }
+  }
 
   async function submit(outcome: "success" | "fail" | "cancel") {
     if (processing) return;
@@ -183,14 +205,17 @@ export function CheckoutView({ paymentId }: { paymentId: string }) {
           <EmptyState
             icon={<Lock className="h-5 w-5" />}
             title="Continue to SSLCommerz"
-            description="This checkout is processed by SSLCommerz. Use the secure gateway button below to complete your payment."
+            description="This checkout is processed securely by SSLCommerz. Click below to start a fresh SSLCommerz session and complete your payment."
             action={
               <div className="flex flex-wrap justify-center gap-2">
-                {payment.gatewayPageUrl && (
-                  <a href={payment.gatewayPageUrl} className={buttonClass("primary", "md")}>
-                    Continue to SSLCommerz
-                  </a>
-                )}
+                <Button
+                  size="md"
+                  loading={continuing}
+                  disabled={continuing || !data?.appointment?._id}
+                  onClick={() => void continueToSslcommerz()}
+                >
+                  Continue to SSLCommerz
+                </Button>
                 <Link href="/dashboard/patient?tab=payments" className={buttonClass("secondary", "md")}>
                   Back to my payments
                 </Link>
