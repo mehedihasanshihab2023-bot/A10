@@ -7,7 +7,7 @@ Built as a single **Next.js 15 (App Router) + TypeScript + Tailwind CSS v4** app
 | | |
 |---|---|
 | **Project** | CareSync |
-| **Live URL** | _Add your deployment URL here after deploying (e.g. Vercel + MongoDB Atlas)_ |
+| **Live URL** | https://caresync-client-three.vercel.app |
 | **Stack** | Next.js 15.5, React 19, TypeScript, Tailwind CSS v4, MongoDB + Mongoose, Jose JWT, SSLCommerz, Gemini / OpenAI-compatible AI (optional), ImgBB (optional), Recharts, jsPDF |
 | **Demo password** | All seeded accounts follow the password policy (6+ chars, upper + lower case) |
 
@@ -17,9 +17,9 @@ Built as a single **Next.js 15 (App Router) + TypeScript + Tailwind CSS v4** app
 
 | Role | Name | Email | Password | Dashboard |
 |---|---|---|---|---|
-| **Admin** | Platform Admin | `admin@caresync.health` | `Admin@123` | `/dashboard/admin` |
+| **Admin** | Shahriar Kabir | `admin@caresync.health` | `Admin@123` | `/dashboard/admin` |
 | **Doctor (Operator)** | Dr. Ayesha Rahman | `ayesha.rahman@caresync.health` | `Doctor@123` | `/dashboard/operator` |
-| **Patient** | Rafiul Karim | `patient@caresync.health` | `Patient@123` | `/dashboard/patient` |
+| **Patient** | Rahim Uddin | `patient@caresync.health` | `Patient@123` | `/dashboard/patient` |
 
 The seed also creates 13 more verified / pending / rejected specialists (all `Doctor@123`) and extra patients (all `Patient@123`) so search, filtering, pagination, verification queues, reviews and analytics have realistic data on first run.
 
@@ -282,11 +282,11 @@ OPENAI_MODEL="gpt-4o-mini"
 
 ### Deploying
 
-1. Create a MongoDB Atlas cluster and allow your host’s IP; set `MONGODB_URI`.
-2. Deploy to Vercel (or any Node host) and add the environment variables from `.env.example` (leave `ALLOW_IN_MEMORY_DB` unset in real production).
+1. Create a MongoDB Atlas cluster and allow your host’s IP (Vercel serverless functions use dynamic IPs, so allow `0.0.0.0/0` or use Atlas private networking); set `MONGODB_URI` and `MONGODB_DB`.
+2. Deploy to Vercel (or any Node host) and add the environment variables from `.env.example` (leave `ALLOW_IN_MEMORY_DB` unset in real production). The live deployment uses the standalone Next.js mode (all API routes on Vercel + MongoDB Atlas) and auto-seeds the demo accounts when the database is empty (`AUTO_SEED=true`).
 3. Set `NEXT_PUBLIC_APP_URL` to your live URL, and if using SSLCommerz set the callback URLs to your domain (they default to `{NEXT_PUBLIC_APP_URL}/api/payments/callback/...`).
-4. Run `npm run seed` once against the production database if you want the demo accounts available.
-5. Add the live URL to the table at the top of this README.
+4. Run `npm run seed` once against the production database if you want the demo accounts available (also happens automatically on first API call when `AUTO_SEED` is not `false`).
+5. The Vercel project (`caresync-client`) has production env vars configured via CLI. To redeploy manually: `vercel deploy --prod --yes`.
 
 ---
 
