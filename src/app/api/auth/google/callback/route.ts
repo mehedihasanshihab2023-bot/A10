@@ -3,6 +3,8 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { connectDB } from "@/lib/db";
 import { buildSession, setSessionCookie } from "@/lib/auth";
+import { isRemoteMode, remoteBaseUrl } from "@/lib/remote-mode";
+import { applyRemoteSession } from "@/lib/remote-session";
 import { User } from "@/models/User";
 
 export const dynamic = "force-dynamic";
@@ -54,6 +56,36 @@ export async function GET(req: Request) {
 
     const payload = decodeJwtPayload(tokenData.id_token);
     if (!payload?.email || payload.email_verified === false) return fail("email_unverified");
+
+    if (isRemoteMode()) {
+      // In remote-backend mode, verify the Google account with the Express API and
+      // store its bearer token next to the local session cookie.
+      if (!tokenData.access_token) return fail("token_failed");
+      const remoteRes = await fetch(`${remoteBaseUrl()}/api/auth/google`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accessToken: tokenData.access_token }),
+        signal: AbortSignal.timeout(25000),
+      });
+      const remoteData: any = await remoteRes.json().catch(() => null);
+      if (!remoteRes.ok || !remoteData?.user) {
+        const message = String(remoteData?.error || remoteData?.message || "");
+        if (/suspend/i.test(message)) return fail("suspended");
+        return fail("failed");
+      }
+      const role = remoteData.user.role;
+      const target =
+        role === "admin"
+          ? "/dashboard/admin"
+          : role === "operator"
+            ? "/dashboard/operator"
+            : "/dashboard/patient";
+      const response = NextResponse.redirect(`${appUrl}${target}`);
+      const session = await applyRemoteSession(response, remoteData);
+      if (!session) return fail("session_failed");
+      response.cookies.set("caresync_oauth_state", "", { path: "/", maxAge: 0 });
+      return response;
+    }
 
     await connectDB();
     const email = String(payload.email).toLowerCase();

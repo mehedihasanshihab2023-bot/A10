@@ -22,6 +22,7 @@ import { Avatar, Badge } from "@/components/ui";
 import { buttonClass } from "@/components/button-class";
 import { useAuth } from "@/components/providers/auth-provider";
 import { cn } from "@/lib/utils";
+import { resolveClientApiUrl } from "@/lib/remote-mode";
 import type { Role } from "@/types";
 
 const NAV_LINKS = [
@@ -81,7 +82,7 @@ export function Navbar() {
   async function logout() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch(resolveClientApiUrl("/api/auth/logout"), { method: "POST" });
       setUser(null);
       toast.success("You have been signed out securely.");
       router.push("/");

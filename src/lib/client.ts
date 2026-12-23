@@ -1,6 +1,11 @@
+import { resolveClientApiUrl } from "./remote-mode";
+
 export async function api<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const isForm = typeof FormData !== "undefined" && options.body instanceof FormData;
-  const res = await fetch(url, {
+  // In remote-backend mode app API calls are bridged through the local
+  // /api/remote adapter; uploads and the adapter itself stay untouched.
+  const target = resolveClientApiUrl(url);
+  const res = await fetch(target, {
     cache: "no-store",
     ...options,
     headers: {

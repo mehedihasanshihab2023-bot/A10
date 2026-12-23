@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { resolveClientApiUrl } from "@/lib/remote-mode";
 import type { SessionUser } from "@/types";
 
 type AuthState = {
@@ -23,7 +24,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      const res = await fetch(resolveClientApiUrl("/api/auth/me"), { cache: "no-store" });
       if (!res.ok) {
         setUser(null);
         return null;
