@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, Eye, EyeOff, Stethoscope, UserRound, X } from "lucide-react";
+import { ArrowRight, Check, Eye, EyeOff, Stethoscope, Upload, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { Button, Field, Input, Select, Textarea } from "@/components/ui";
+import { Avatar, Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { useAuth } from "@/components/providers/auth-provider";
 import { api } from "@/lib/client";
 import { cn, isValidEmail } from "@/lib/utils";
@@ -14,6 +14,22 @@ import type { DepartmentDTO, SessionUser } from "@/types";
 
 const FALLBACK_DEPARTMENTS = ["Cardiology", "Neurology", "Pediatrics", "Dermatology", "Orthopedics", "General Medicine"];
 const CITIES = ["Dhaka", "Chattogram", "Sylhet", "Khulna", "Rajshahi", "Barishal", "Rangpur", "Mymensingh", "Cox's Bazar"];
+
+/** A full http(s) URL, an uploaded image (/api/uploads/...), or a path served from /public. */
+function isImageValue(value: string) {
+  return /^https?:\/\//i.test(value) || /^\/(?!\/)[A-Za-z0-9._~\-\/%]+$/.test(value);
+}
+
+/** Turns a local project path inside /public (e.g. D:\app\public\profiles\me.webp) into a served URL. */
+function normalizeImageInput(raw: string) {
+  const value = raw.trim();
+  if (!value) return "";
+  const match = value.match(/[\\/]public[\\/](.+)$/i);
+  if (match && (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith("/") || value.startsWith("\\"))) {
+    return "/" + match[1].replace(/\\/g, "/");
+  }
+  return value;
+}
 
 function GoogleIcon() {
   return (
@@ -48,6 +64,8 @@ export default function RegisterPage() {
   const [departments, setDepartments] = useState<string[]>(FALLBACK_DEPARTMENTS);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     api<{ departments: DepartmentDTO[] }>("/api/departments")
@@ -76,8 +94,9 @@ export default function RegisterPage() {
     if (!rules.length) e.password = "Password must be at least 6 characters.";
     else if (!rules.upper) e.password = "Include at least one uppercase letter.";
     else if (!rules.lower) e.password = "Include at least one lowercase letter.";
-    if (form.image.trim() && !/^https?:\/\//i.test(form.image.trim())) {
-      e.image = "Enter a full image URL starting with http:// or https://";
+    const imageValue = normalizeImageInput(form.image);
+    if (imageValue && !isImageValue(imageValue)) {
+      e.image = "Enter an http(s) image URL, a path inside /public (e.g. /profiles/photo.webp), or upload a photo.";
     }
     if (role === "operator") {
       if (!form.department) e.department = "Choose your department.";
@@ -90,6 +109,35 @@ export default function RegisterPage() {
     }
     setErrors(e);
     return Object.keys(e).length === 0;
+  }
+
+  async function pickPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
+      toast.error("Please choose a PNG, JPG, WebP or GIF image.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Image must be 5 MB or smaller.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("image", file);
+      const uploaded = await api<{ url: string; provider?: string; message?: string }>("/api/auth/avatar", {
+        method: "POST",
+        body,
+      });
+      update("image", uploaded.url);
+      toast.success(uploaded.provider === "imgbb" ? "Photo uploaded to ImgBB." : "Photo uploaded successfully.");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not upload the photo.");
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function onSubmit(ev: React.FormEvent) {
@@ -105,7 +153,7 @@ export default function RegisterPage() {
         email: form.email.trim(),
         password: form.password,
         role,
-        image: form.image.trim(),
+        image: normalizeImageInput(form.image),
       };
       if (role === "operator") {
         payload.department = form.department;
@@ -129,7 +177,11 @@ export default function RegisterPage() {
       router.push(data.user.role === "operator" ? "/dashboard/operator" : "/dashboard/patient");
       router.refresh();
     } catch (err: any) {
-      toast.error(err.message || "Registration failed. Please try again.");
+      const message = err?.message || "Registration failed. Please try again.";
+      if (/already exists/i.test(message)) {
+        setErrors((e) => ({ ...e, email: message }));
+      }
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -254,18 +306,44 @@ export default function RegisterPage() {
           </span>
         </Field>
 
-        <Field
-          label="Profile image URL"
-          hint="Optional"
-          error={errors.image}
-        >
-          <Input
-            type="url"
-            placeholder="https://example.com/photo.jpg"
-            value={form.image}
-            onChange={(e) => update("image", e.target.value)}
-          />
-        </Field>
+        <div>
+          <Field label="Profile image" hint="Optional — paste a URL or upload" error={errors.image}>
+            <Input
+              type="text"
+              inputMode="url"
+              placeholder="https://example.com/photo.jpg or /profiles/profile-photo.webp"
+              value={form.image}
+              onChange={(e) => update("image", e.target.value)}
+              onBlur={() => {
+                const normalized = normalizeImageInput(form.image);
+                if (normalized !== form.image) update("image", normalized);
+              }}
+            />
+          </Field>
+          <div className="mt-2.5 flex flex-wrap items-center gap-3">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={pickPhoto}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={uploading}
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload className="h-3.5 w-3.5" /> Upload photo
+            </Button>
+            {form.image.trim() && (
+              <Avatar src={normalizeImageInput(form.image)} name={form.name || "Preview"} size={36} />
+            )}
+            <span className="text-[11.5px] text-muted">PNG, JPG, WebP or GIF up to 5 MB</span>
+          </div>
+        </div>
 
         {role === "operator" && (
           <div className="rounded-2xl border border-line bg-bg p-4">

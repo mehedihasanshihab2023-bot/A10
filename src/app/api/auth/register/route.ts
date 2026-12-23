@@ -26,8 +26,11 @@ const schema = z.object({
     .optional()
     .default("")
     .refine(
-      (v) => v === "" || /^https?:\/\//i.test(v) || v.startsWith("/api/uploads/"),
-      "Profile image must be a valid http(s) URL."
+      (v) =>
+        v === "" ||
+        /^https?:\/\//i.test(v) ||
+        /^\/(?!\/)[A-Za-z0-9._~\-\/%]+$/.test(v),
+      "Profile image must be an http(s) URL, an uploaded image path, or a path inside /public (e.g. /profiles/photo.webp)."
     ),
   // Specialist onboarding details (only used when role = operator)
   department: z.string().trim().max(80).optional(),

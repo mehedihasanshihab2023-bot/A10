@@ -28,7 +28,7 @@ const schema = z.object({
       (v) =>
         !v ||
         /^https?:\/\//i.test(v) ||
-        v.startsWith("/api/uploads/") ||
+        /^\/(?!\/)[A-Za-z0-9._~\-\/%]+$/.test(v) ||
         /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(v),
       "Please provide a valid image URL or upload a photo."
     ),
