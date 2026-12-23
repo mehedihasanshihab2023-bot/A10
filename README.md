@@ -98,7 +98,7 @@ Other scripts: `npm run seed`, `npm run typecheck`.
 - **Specialist profile** (`/doctors/[id]`) — verified badge, bio, qualifications, departments, reviews, fee, next available slots and booking panel.
 - **Clinics & Departments**, **How It Works**, **About**, and **Contact** (stores tickets, shows hotline, emergency guidance and map).
 - **AI Health Assistant** — guided chat that understands free-text symptoms, suggests the right department and specialists, flags emergency symptoms, and offers safe, non-diagnostic guidance.
-- **Auth** — Login, Register with role selection and avatar URL, optional Google OAuth, password rule (≥ 6 chars, uppercase + lowercase), JWT stored in an `httpOnly` cookie.
+- **Auth** — Login, Register with role selection and profile photo upload (or image URL / `/public` path), optional Google OAuth, password rule (≥ 6 chars, uppercase + lowercase), JWT stored in an `httpOnly` cookie.
 - **Navbar/Footer** — logo, public links, and for logged-in users an avatar + name + role badge menu (Dashboard, Profile Settings, Logout). Dark / light theme toggle persisted across sessions.
 - No `alert()`, `confirm()` or `prompt()` anywhere — all feedback uses Sonner toasts and custom modals.
 
