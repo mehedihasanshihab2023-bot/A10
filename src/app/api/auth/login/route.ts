@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db";
 import { buildSession, setSessionCookie } from "@/lib/auth";
 import { ApiError, ok, readJson, route } from "@/lib/api";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { User } from "@/models/User";
 
 const schema = z.object({
@@ -11,6 +12,12 @@ const schema = z.object({
 });
 
 export const POST = route(async (req) => {
+  enforceRateLimit(req, {
+    name: "auth-login",
+    limit: 10,
+    windowMs: 60_000,
+    message: "Too many sign-in attempts. Please wait a minute and try again.",
+  });
   const data = schema.parse(await readJson(req));
   const email = data.email.toLowerCase();
 

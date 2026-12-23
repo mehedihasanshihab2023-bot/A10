@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { connectDB } from "@/lib/db";
 import { ok, readJson, route, ApiError } from "@/lib/api";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { askAI, buildLocalReply, buildSystemPrompt, triage } from "@/lib/ai";
 import { attachNextAvailable } from "@/lib/doctors";
 import { DoctorProfile } from "@/models/DoctorProfile";
@@ -21,6 +22,12 @@ const schema = z.object({
 
 /** POST /api/ai/chat — CareSync AI Health Assistant (Gemini / OpenAI-compatible when configured, local triage otherwise). */
 export const POST = route(async (req) => {
+  enforceRateLimit(req, {
+    name: "ai-chat",
+    limit: 30,
+    windowMs: 60_000,
+    message: "You are sending messages very quickly. Please wait a moment and try again.",
+  });
   const { messages } = schema.parse(await readJson(req));
 
   const lastUser = [...messages].reverse().find((m) => m.role === "user");

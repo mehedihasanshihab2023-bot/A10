@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { connectDB } from "@/lib/db";
-import { ok, readJson, route } from "@/lib/api";
+import { ApiError, ok, readJson, route } from "@/lib/api";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { ContactMessage } from "@/models/ContactMessage";
 
 const schema = z.object({
@@ -12,6 +13,12 @@ const schema = z.object({
 
 /** POST /api/contact — creates a support ticket. */
 export const POST = route(async (req) => {
+  enforceRateLimit(req, {
+    name: "contact",
+    limit: 5,
+    windowMs: 10 * 60_000,
+    message: "Too many support requests. Please wait a few minutes before sending another.",
+  });
   const data = schema.parse(await readJson(req));
   await connectDB();
 
