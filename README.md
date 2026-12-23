@@ -55,6 +55,7 @@ Open `.env.local` and set at least `JWT_SECRET` to a long random string. Everyth
 | `MONGODB_URI` | Prod | MongoDB Atlas / local connection string. |
 | `MONGODB_DB` | No | Database name (default `caresync`). |
 | `NEXT_PUBLIC_APP_URL` | Prod | Public base URL used for payment callbacks and OAuth redirects. |
+| `NEXT_PUBLIC_API_BASE_URL` | No | Optional remote API bridge — origin of a CareSync Express backend. Leave empty (recommended) to use this app's built-in API routes. |
 | `AUTO_SEED` | No | Seed demo data automatically when the DB is empty (default `true`). |
 | `ALLOW_IN_MEMORY_DB` | No | Set `true` to allow the in-memory dev DB when `NODE_ENV=production` (demos only). |
 | `MONGOMS_VERSION` | No | Version of the MongoDB binary used by the in-memory dev DB (default `7.0.24`). |
@@ -84,7 +85,7 @@ npm run dev          # http://localhost:3000
 npm run build && npm start
 ```
 
-Other scripts: `npm run seed`, `npm run typecheck`.
+Other scripts: `npm run seed`, `npm run typecheck`, `npm run test:api`.
 
 > Run `npm run seed` against a persistent database once before a production/demo deployment so the demo accounts and specialists exist.
 
@@ -270,6 +271,59 @@ OPENAI_MODEL="gpt-4o-mini"
 
 ---
 
+## Testing & Health Checks
+
+### Health endpoint
+`GET /api/health` is a no-secrets deployment probe reporting:
+
+```json
+{
+  "status": "ok",
+  "service": "caresync-client",
+  "database": "connected",
+  "paymentsMode": "sslcommerz",
+  "sslczLive": false,
+  "remoteMode": false,
+  "uptimeSeconds": 42,
+  "timestamp": "2026-12-23T03:15:22.704Z"
+}
+```
+
+It returns `503` with `status: "degraded"` if MongoDB is unreachable. Check it locally (`http://localhost:3000/api/health`) or on the live deployment.
+
+### API smoke test
+`npm run test:api` runs a read-only smoke test against `http://localhost:3000` by default:
+- health probe, departments list, doctor search + pagination
+- anonymous session, demo patient login (`caresync_session` httpOnly cookie), `/api/auth/me`, role guard (`403` on operator analytics) and logout
+- source scan ensuring no `alert()`, `confirm()` or `prompt()` calls exist
+
+Point it at a deployment with `API_URL`:
+
+```bash
+API_URL=https://caresync-client-three.vercel.app npm run test:api
+```
+
+### Quality gates
+- `npm run typecheck` — TypeScript strict check
+- `npm run build` — production Next.js build
+- GitHub Actions workflow (`.github/workflows/ci.yml`) runs typecheck + build on pushes and pull requests
+- Rate limiting covers login, registration, avatar uploads, contact tickets and AI chat; security headers are configured in `next.config.ts`; `robots.txt` and `sitemap.xml` are generated from `NEXT_PUBLIC_APP_URL`.
+
+---
+
+## Optional Remote API Bridge
+
+CareSync runs **standalone by default** — every API route lives in this Next.js app and is deployed together with the UI. Leave `NEXT_PUBLIC_API_BASE_URL` empty for that recommended setup.
+
+If you want the UI to talk to a separate CareSync Express backend (for example `https://assinment10-server.vercel.app`), set `NEXT_PUBLIC_API_BASE_URL` at build time. The client then routes `/api/*` calls (except uploads) through the local `/api/remote/[...path]` adapter:
+
+- `login`, `register`, `me`, `profile`, `logout` and the Google OAuth callback are bridged; the remote bearer token is stored in an `httpOnly` `caresync_remote_token` cookie and the local route-protection session in `caresync_session`.
+- Other `/api/*` requests are forwarded with `Authorization: Bearer <remote token>` and query strings intact; sensitive paths are validated before proxying.
+- Image uploads stay local (`/api/upload`, `/api/uploads/[id]`) so ImgBB/MongoDB storage keeps working.
+- Response contracts of the external backend must match this client's API contract; the bundled standalone mode remains the recommended and fully verified deployment.
+
+---
+
 ## Security & Production Notes
 
 - Passwords are hashed with `bcryptjs`; `passwordHash` is excluded from queries by default (`select: false`).
@@ -278,6 +332,8 @@ OPENAI_MODEL="gpt-4o-mini"
 - Admin endpoints forbid modifying your own role/active status.
 - Payment callbacks validate the SSLCommerz `val_id` before marking an appointment as paid; the sandbox route only works when real SSLCommerz credentials are not configured.
 - Bookings, reviews, prescriptions and cancellations verify ownership (patient, owning doctor, or admin).
+- Rate limiting (`src/lib/rate-limit.ts`) protects login, registration, avatar upload, contact tickets and AI chat endpoints with `429` responses.
+- Security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`) are sent by `next.config.ts`, and `x-powered-by` is disabled.
 - Set a strong `JWT_SECRET`, use a dedicated MongoDB Atlas user, and keep all keys in environment variables for deployment.
 
 ### Deploying
@@ -286,7 +342,8 @@ OPENAI_MODEL="gpt-4o-mini"
 2. Deploy to Vercel (or any Node host) and add the environment variables from `.env.example` (leave `ALLOW_IN_MEMORY_DB` unset in real production). The live deployment uses the standalone Next.js mode (all API routes on Vercel + MongoDB Atlas) and auto-seeds the demo accounts when the database is empty (`AUTO_SEED=true`).
 3. Set `NEXT_PUBLIC_APP_URL` to your live URL, and if using SSLCommerz set the callback URLs to your domain (they default to `{NEXT_PUBLIC_APP_URL}/api/payments/callback/...`).
 4. Run `npm run seed` once against the production database if you want the demo accounts available (also happens automatically on first API call when `AUTO_SEED` is not `false`).
-5. The Vercel project (`caresync-client`) has production env vars configured via CLI. To redeploy manually: `vercel deploy --prod --yes`.
+5. The Vercel project (`caresync-client`) has production env vars configured via CLI and deploys from the `main` branch. To redeploy manually: `vercel deploy --prod --yes`.
+6. Verify the deployment with `GET https://caresync-client-three.vercel.app/api/health` (`status: "ok"`) and `API_URL=https://caresync-client-three.vercel.app npm run test:api`.
 
 ---
 
